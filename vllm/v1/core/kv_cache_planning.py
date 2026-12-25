@@ -814,6 +814,14 @@ def _get_packed_kv_cache_groups(
         else None
     )
 
+    # Lab: full-attention buckets cost KV on every token, windowed ones only on
+    # their window, so size the groups by the former.
+    import os
+
+    if repeats_per_group is not None and os.getenv("HY4_KV_GROUP"):
+        logger.info("HY4_KV_GROUP: %s -> %s", repeats_per_group, os.environ["HY4_KV_GROUP"])
+        repeats_per_group = int(os.environ["HY4_KV_GROUP"])
+
     def num_groups_for(page_size_layers: dict[int, list[str]], balanced: bool) -> int:
         if balanced and repeats_per_group is not None:
             return cdiv(repeats_in(page_size_layers), repeats_per_group)
