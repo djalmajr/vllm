@@ -163,6 +163,7 @@ class HYV4DFlySpeculator(DraftModelSpeculator):
         kv_transfer = vllm_config.kv_transfer_config
         if kv_transfer is not None and kv_transfer.kv_connector not in (
             "DecodeBenchConnector",
+            "OffloadingConnector",
             "NixlConnector",
             "MooncakeConnector",
         ):
