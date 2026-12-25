@@ -2,6 +2,8 @@
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 COPY patch-flashinfer.py prebuild-flashinfer.py /opt/appliance/
+# Parallel compile jobs. Some units need 7 GB each.
+ARG MAX_JOBS=4
 # 12.0f is the target FlashInfer picks for the RTX PRO 6000 with CUDA 12.9 or newer.
 RUN set -eu; \
     python3 /opt/appliance/patch-flashinfer.py; \
