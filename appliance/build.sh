@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Usage: appliance/build.sh <tag> [context-only]
+# Builds the official image of BASE_COMMIT with the vllm/ files changed since that commit.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+source appliance/base.env
+tag=${1:?tag}
+[ -z "$(git status --porcelain -- vllm appliance)" ] || { echo "commit your changes first" >&2; exit 1; }
+git merge-base --is-ancestor "$BASE_COMMIT" HEAD || { echo "HEAD is not based on $BASE_COMMIT" >&2; exit 1; }
+
+# Only edits of Python files: anything compiled, added, renamed or removed needs a real image build.
+other=$(git diff --name-status "$BASE_COMMIT" HEAD -- . ':!appliance' ':!tests' | grep -vE '^M[[:space:]]+vllm/.*\.py$' || true)
+[ -z "$other" ] || { printf 'not a plain Python edit:\n%s\n' "$other" >&2; exit 1; }
+files=$(git diff --name-only "$BASE_COMMIT" HEAD -- vllm)
+[ -n "$files" ] || { echo "nothing to change" >&2; exit 1; }
+
+ctx=$(mktemp -d "${TMPDIR:-/tmp}/appliance-image.XXXXXX")
+trap 'rm -rf "$ctx"' EXIT
+sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1; }
+while IFS= read -r f; do
+  mkdir -p "$ctx/tree/$(dirname "$f")"
+  git show "HEAD:$f" > "$ctx/tree/$f"
+  printf '%s  %s\n' "$(git show "$BASE_COMMIT:$f" | sum)" "$f" >> "$ctx/base.sha256"
+  printf '%s  %s\n' "$(sum < "$ctx/tree/$f")" "$f" >> "$ctx/new.sha256"
+done <<< "$files"
+cp appliance/Dockerfile "$ctx/"
+
+if [ "${2:-}" = context-only ]; then
+  tar -C "$ctx" -cf - .
+  exit
+fi
+docker build --pull=false --build-arg BASE_IMAGE="$BASE_IMAGE" \
+  --label org.opencontainers.image.source=https://github.com/djalmajr/vllm \
+  --label org.opencontainers.image.revision="$(git rev-parse HEAD)" -t "$tag" "$ctx"
