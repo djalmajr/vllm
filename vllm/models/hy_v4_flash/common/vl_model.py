@@ -109,7 +109,58 @@ class HYV4FlashVLForConditionalGeneration(HYV4VLForConditionalGeneration):
         missing = required_visual - loaded
         if missing:
             raise ValueError(f"Missing Flash vision weights: {sorted(missing)}")
+        self._vision_to_host()
         return loaded
+
+    def _vision_to_host(self) -> None:
+        """Lab: vision tower weights live in pinned host memory; each block is copied
+        to the GPU right before it runs and released right after."""
+        import os
+
+        import torch
+
+        from vllm.utils.torch_utils import get_accelerator_view_from_cpu_tensor
+
+        if os.getenv("HY4_VISION_HOST") != "1" or self.visual is None:
+            return
+        if hasattr(self, "_vision_host"):
+            return
+        self._vision_host = []
+        blocks = [
+            block
+            for child in self.visual.children()
+            for block in (child if isinstance(child, torch.nn.ModuleList) else [child])
+        ]
+        size = 0
+        for block in blocks:
+            weights = []
+            for param in block.parameters():
+                host = torch.empty(param.shape, dtype=param.dtype, pin_memory=True)
+                host.copy_(param.data)
+                view = get_accelerator_view_from_cpu_tensor(host)
+                param.data = view
+                weights.append((param, host, view))
+                size += host.numel() * host.element_size()
+            if not weights:
+                continue
+            self._vision_host.append(weights)
+
+            def load(module, args, kwargs, weights=weights):
+                for param, host, view in weights:
+                    param.data = host.to(view.device, non_blocking=True)
+
+            def release(module, args, kwargs, output, weights=weights):
+                for param, host, view in weights:
+                    param.data = view
+
+            block.register_forward_pre_hook(load, with_kwargs=True)
+            block.register_forward_hook(release, with_kwargs=True)
+        torch.cuda.empty_cache()
+        print(
+            "HY4_VISION_HOST: %.2f GiB na memoria do servidor, %d blocos"
+            % (size / 2**30, len(self._vision_host)),
+            flush=True,
+        )
 
     def forward(
         self,
