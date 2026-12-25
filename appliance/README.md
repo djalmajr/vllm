@@ -37,8 +37,9 @@ Python and JSON files under `vllm/`.
 version or any passage it edits differs. FlashInfer's prebuilt modules do not have the change, so the patch renames the
 SM12x MoE module and `prebuild-flashinfer.py` compiles it into the image. The other prebuilt modules stay in use.
 
-The NVFP4 support for Mistral 5 (`nvfp4_routed_experts.py`, `nvfp4_trunk_modules.json`) and `patch-flashinfer.py` derive
-from work under Apache-2.0, Copyright 2026 sojufx.
+The NVFP4 support for Mistral 5 (`nvfp4_routed_experts.py`, `nvfp4_trunk_modules.json`, and the changes to
+`flashinfer_cutlass_moe.py` and `logits_processor.py`) and `patch-flashinfer.py` derive from work under Apache-2.0,
+Copyright 2026 sojufx. It is meant for one GPU: the weight check assumes that each rank holds the whole model.
 
 ## Move to a new base
 
