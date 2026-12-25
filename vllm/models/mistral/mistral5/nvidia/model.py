@@ -1010,4 +1010,77 @@ class Mistral5ForConditionalGeneration(
         self._sync_moe_metadata_from_language_model()
 
     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
-        return super().load_weights(self._trainer_vision_mapper.apply(weights))
+        loaded = super().load_weights(self._trainer_vision_mapper.apply(weights))
+        self._embed_to_host()
+        self._vision_to_host()
+        return loaded
+
+    def _embed_to_host(self) -> None:
+        """Lab: input embedding rows live in pinned host memory and are read over PCIe."""
+        import os
+
+        from vllm.utils.torch_utils import get_accelerator_view_from_cpu_tensor
+
+        embed = getattr(self.language_model.model, "embed_tokens", None)
+        weight = getattr(embed, "weight", None)
+        if os.getenv("ML5_EMBED_HOST") != "1" or weight is None:
+            return
+        if hasattr(self, "_embed_host"):
+            return
+        host = torch.empty(weight.shape, dtype=weight.dtype, pin_memory=True)
+        host.copy_(weight.data)
+        self._embed_host = host
+        weight.data = get_accelerator_view_from_cpu_tensor(host)
+        torch.cuda.empty_cache()
+        size = host.numel() * host.element_size() / 2**30
+        print(f"ML5_EMBED_HOST: {size:.2f} GiB na memoria do servidor", flush=True)
+
+    def _vision_to_host(self) -> None:
+        """Lab: vision weights live in pinned host memory; each block is copied to
+        the GPU right before it runs and released right after."""
+        import os
+
+        from vllm.utils.torch_utils import get_accelerator_view_from_cpu_tensor
+
+        if os.getenv("ML5_VISION_HOST") != "1" or hasattr(self, "_vision_host"):
+            return
+        self._vision_host = []
+        blocks = [
+            *self.vision_encoder.transformer.layers,
+            self.patch_merger,
+            self.vision_language_adapter,
+        ]
+        size = 0
+        for block in blocks:
+            if block is None:
+                continue
+            weights = []
+            for param in block.parameters():
+                host = torch.empty(param.shape, dtype=param.dtype, pin_memory=True)
+                host.copy_(param.data)
+                view = get_accelerator_view_from_cpu_tensor(host)
+                param.data = view
+                weights.append((param, host, view))
+                size += host.numel() * host.element_size()
+            if not weights:
+                continue
+            self._vision_host.append(weights)
+
+            def forward(*args, _run=block.forward, _weights=weights, **kwargs):
+                # vLLM's compile decorator calls ``forward`` directly and skips module
+                # hooks, so the copy wraps ``forward`` itself.
+                for param, host, view in _weights:
+                    param.data = host.to(view.device, non_blocking=True)
+                try:
+                    return _run(*args, **kwargs)
+                finally:
+                    for param, _, view in _weights:
+                        param.data = view
+
+            block.forward = forward
+        torch.cuda.empty_cache()
+        print(
+            f"ML5_VISION_HOST: {size / 2**30:.2f} GiB na memoria do servidor, "
+            f"{len(self._vision_host)} blocos",
+            flush=True,
+        )
