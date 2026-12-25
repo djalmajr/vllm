@@ -57,6 +57,9 @@ from vllm.models.mistral.mistral5.nvidia.gdp_decode_prep import (
 from vllm.models.mistral.mistral5.nvidia.gdp_log_decay import (
     bounded_log_decay,
 )
+from vllm.models.mistral.mistral5.nvidia.nvfp4_routed_experts import (
+    linear_quant_config,
+)
 from vllm.models.mistral.mistral5.nvidia.sp_residual import call_row_parallel
 from vllm.platforms import current_platform
 from vllm.third_party.flash_linear_attention.ops import (
@@ -731,7 +734,7 @@ class MistralGDPAttention(GatedDeltaNetAttention):
             hidden_size,
             [self.q_dim, self.k_dim, self.v_dim, self.output_dim],
             bias=False,
-            quant_config=None,
+            quant_config=linear_quant_config(vllm_config.quant_config),
             prefix=f"{prefix}.wqkv_gate",
         )
         # Per-head decay/beta projections stay BF16: a few dozen outputs per rank
@@ -764,7 +767,7 @@ class MistralGDPAttention(GatedDeltaNetAttention):
             bias=False,
             input_is_parallel=True,
             reduce_results=reduce_results,
-            quant_config=None,
+            quant_config=linear_quant_config(vllm_config.quant_config),
             prefix=f"{prefix}.o_proj",
         )
 

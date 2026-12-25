@@ -81,6 +81,9 @@ from vllm.models.mistral.mistral5.nvidia.indexer import (
 )
 from vllm.models.mistral.mistral5.nvidia.mlp import ClampedReLU2FeedForward
 from vllm.models.mistral.mistral5.nvidia.moe import MistralLatentMoE
+from vllm.models.mistral.mistral5.nvidia.nvfp4_routed_experts import (
+    Mistral5Nvfp4Config,
+)
 from vllm.models.mistral.mistral5.nvidia.sp_residual import (
     LocalPrologue,
     SPResidual,
@@ -722,6 +725,16 @@ def prepare_mistral5_weights(
 ) -> Iterable[tuple[str, torch.Tensor]]:
     """Map checkpoint names and quantize the weights of MXFP8 layers, which are
     stored in BF16 next to their `qscale_weight`."""
+    quant_config = getattr(root, "quant_config", None)
+    if isinstance(quant_config, Mistral5Nvfp4Config):
+        mapped = ((map_name(name), tensor) for name, tensor in weights)
+        yield from quant_config.prepare_weights(
+            root,
+            packed_modules_mapping,
+            ((name, tensor) for name, tensor in mapped if name is not None),
+        )
+        return
+
     mxfp8_layers: set[str] = set()
     for name, module in root.named_modules():
         if isinstance(module, LinearBase) and module.weight.dtype == MXFP8_VALUE_DTYPE:
@@ -915,6 +928,8 @@ class Mistral5ForCausalLM(
     def _prepare_weights(
         self, weights: Iterable[tuple[str, torch.Tensor]]
     ) -> Iterable[tuple[str, torch.Tensor]]:
+        if isinstance(self.quant_config, Mistral5Nvfp4Config):
+            self.quant_config.check_trunk_modules()
         sublayer_blocks = blocks_of_sublayers(self.config.hybrid_layer_pattern)
         return prepare_mistral5_weights(
             self,

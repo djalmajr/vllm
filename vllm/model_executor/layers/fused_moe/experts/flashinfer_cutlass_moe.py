@@ -208,6 +208,14 @@ class FlashInferExperts(mk.FusedMoEExpertsModular):
             )
 
         self.gemm1_clamp_limit = _per_expert(quant_config.gemm1_clamp_limit)
+        self.clamped_relu2_limit = None
+        if moe_config.activation == MoEActivation.CLAMPED_RELU2_NO_MUL:
+            limit = moe_config.activation_clamped_relu2_limit
+            if limit is None or limit <= 0:
+                raise ValueError("Clamped ReLU² requires a positive limit")
+            self.clamped_relu2_limit = torch.full(
+                (1,), limit, dtype=torch.float32, device=self.device
+            )
         self.gemm1_alpha = _per_expert(quant_config.gemm1_alpha)
         self.gemm1_beta = _per_expert(quant_config.gemm1_beta)
 
@@ -240,6 +248,11 @@ class FlashInferExperts(mk.FusedMoEExpertsModular):
         # Only the MXFP4 path passes the expert biases to the kernel.
         if moe_config.has_bias and weight_key != kMxfp4Static:
             return False, "kernel supports expert bias only with mxfp4 weights"
+        if moe_config.activation == MoEActivation.CLAMPED_RELU2_NO_MUL and not (
+            current_platform.is_device_capability_family(120)
+            and (weight_key, activation_key) == (kNvfp4Static, kNvfp4Dynamic)
+        ):
+            return False, "the unfused clamped ReLU² path requires SM12x NVFP4"
         return mk.FusedMoEExperts.is_supported_config(
             cls, moe_config, weight_key, activation_key, activation_format
         )
@@ -306,6 +319,7 @@ class FlashInferExperts(mk.FusedMoEExpertsModular):
             MoEActivation.SILU,
             MoEActivation.GELU_TANH,
             MoEActivation.RELU2_NO_MUL,
+            MoEActivation.CLAMPED_RELU2_NO_MUL,
             MoEActivation.SWIGLUOAI,
             MoEActivation.SWIGLUOAI_UNINTERLEAVE,
         ]
@@ -502,6 +516,11 @@ class FlashInferExperts(mk.FusedMoEExpertsModular):
             ep_size=self.ep_size,
             ep_rank=self.ep_rank,
             activation_type=activation_to_flashinfer_type(activation),
+            **(
+                {"clamped_relu2_limit": self.clamped_relu2_limit}
+                if activation == MoEActivation.CLAMPED_RELU2_NO_MUL
+                else {}
+            ),
             # Informs FlashInfer to use the block-scale decoding path when True
             use_deepseek_fp8_block_scale=self.use_deepseek_fp8_block_scale,
             use_mxfp8_act_scaling=use_mxfp8_act_scaling,

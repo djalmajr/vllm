@@ -152,6 +152,14 @@ class LogitsProcessor(PluggableLayer):
                 lm_head, hidden_states, bias=embedding_bias
             )
 
+        apply_with_dtype = getattr(
+            lm_head.quant_method, "apply_with_output_dtype", None
+        )
+        if apply_with_dtype is not None:
+            return apply_with_dtype(
+                lm_head, hidden_states, embedding_bias, self.head_dtype
+            )
+
         # A quant config that excludes lm_head hands out UnquantizedLinearMethod
         # rather than UnquantizedEmbeddingMethod, so accept both: either way the
         # weight is plain and `lm_head.weight` can be cast directly.

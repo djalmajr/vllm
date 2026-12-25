@@ -30,6 +30,9 @@ from vllm.model_executor.layers.fusion.quant_activation import QuantizedActivati
 from vllm.model_executor.layers.layernorm import RMSNorm
 from vllm.model_executor.layers.linear import ReplicatedLinear
 from vllm.models.mistral.mistral5.nvidia.mlp import ClampedReLU2FeedForward
+from vllm.models.mistral.mistral5.nvidia.nvfp4_routed_experts import (
+    linear_quant_config,
+)
 from vllm.models.mistral.mistral5.nvidia.sp_residual import local_router_logits
 from vllm.models.mistral.mistral5.nvidia.wide_residual import WideResidualReadout
 from vllm.triton_utils import tl, triton
@@ -279,7 +282,7 @@ class MistralLatentMoE(nn.Module):
             hidden_size,
             latent_size,
             bias=False,
-            quant_config=None,
+            quant_config=linear_quant_config(quant_config),
             prefix=f"{prefix}.routed_expert_down_proj",
         )
         self.routed_expert_norm = RMSNorm(latent_size, eps=config.rms_norm_eps)
@@ -287,7 +290,7 @@ class MistralLatentMoE(nn.Module):
             latent_size,
             hidden_size,
             bias=False,
-            quant_config=None,
+            quant_config=linear_quant_config(quant_config),
             prefix=f"{prefix}.routed_expert_up_proj",
         )
 
