@@ -24,10 +24,10 @@ so our image is that image with those files replaced.
 
 ```bash
 appliance/build.sh appliance/vllm:<tag>                       # on a host with Docker and the base image
-appliance/build.sh x context-only | ssh <host> 'docker build --pull=false --build-arg BASE_IMAGE=<BASE_IMAGE> -t <tag> -'
+appliance/build.sh x context-only | ssh <host> 'docker build --pull=false -t <tag> -'
 ```
 
-The build stops if a file in the base image differs from `BASE_COMMIT`, or if the branch changes anything other than
+The base image is the digest in `base.env`. The build stops if any file this branch replaces differs in it, or if the branch changes anything other than
 existing Python files under `vllm/`.
 
 ## Move to a new base

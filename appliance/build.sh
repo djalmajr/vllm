@@ -23,12 +23,14 @@ while IFS= read -r f; do
   printf '%s  %s\n' "$(git show "$BASE_COMMIT:$f" | sum)" "$f" >> "$ctx/base.sha256"
   printf '%s  %s\n' "$(sum < "$ctx/tree/$f")" "$f" >> "$ctx/new.sha256"
 done <<< "$files"
-cp appliance/Dockerfile "$ctx/"
+# The context names its own base image and revision, so both build paths give the same image.
+sed "s|^ARG BASE_IMAGE\$|ARG BASE_IMAGE=$BASE_IMAGE|" appliance/Dockerfile > "$ctx/Dockerfile"
+grep -qxF "ARG BASE_IMAGE=$BASE_IMAGE" "$ctx/Dockerfile"
+printf 'LABEL org.opencontainers.image.source=https://github.com/djalmajr/vllm org.opencontainers.image.revision=%s\n' \
+  "$(git rev-parse HEAD)" >> "$ctx/Dockerfile"
 
 if [ "${2:-}" = context-only ]; then
-  tar -C "$ctx" -cf - .
+  COPYFILE_DISABLE=1 tar $(tar --version | grep -q bsdtar && echo --no-xattrs) -C "$ctx" -cf - .
   exit
 fi
-docker build --pull=false --build-arg BASE_IMAGE="$BASE_IMAGE" \
-  --label org.opencontainers.image.source=https://github.com/djalmajr/vllm \
-  --label org.opencontainers.image.revision="$(git rev-parse HEAD)" -t "$tag" "$ctx"
+docker build --pull=false -t "$tag" "$ctx"
