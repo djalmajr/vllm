@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+import os
 from typing import TYPE_CHECKING, Any, cast
 
 import torch
@@ -741,6 +742,17 @@ class Attention(nn.Module, AttentionLayerBase):
                 # (UltraQuant, TurboQuant) the hybrid block is sized from the
                 # target alone, so fit the draft page inside the hybrid page.
                 shared_page = hybrid_page
+            # Lab: without this, a draft page larger than the target's shared page
+            # makes ``unify`` pad every target page up to it.
+            target_page = vllm_config.cache_config.skip_page_size_padded
+            if (
+                self.is_draft_layer
+                and shared_page is None
+                and target_page is not None
+                and os.getenv("KV_DRAFT_FIT") == "1"
+                and sw_per_token * block_size > target_page
+            ):
+                shared_page = target_page
             page_budget = shared_page or sw_per_token * block_size
             sw_block_size = _largest_kernel_block_within(
                 self.attn_backend,
