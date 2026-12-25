@@ -397,4 +397,22 @@ class HYV4FlashForCausalLMMixin(nn.Module):
                 self._target_weights(weights), mapper=self.hf_to_vllm_mapper
             )
             self._loaded_weights.update(loaded)
-            return loaded
+        self._embed_to_host()
+        return loaded
+
+    def _embed_to_host(self) -> None:
+        """Lab: input embedding rows live in pinned host memory and are read over PCIe."""
+        import os
+
+        from vllm.utils.torch_utils import get_accelerator_view_from_cpu_tensor
+
+        weight = getattr(getattr(self.model, "embed_tokens", None), "weight", None)
+        if os.getenv("HY4_EMBED_HOST") != "1" or weight is None or hasattr(self, "_embed_host"):
+            return
+        if not any(n.endswith("embed_tokens.weight") for n in self._loaded_weights):
+            return
+        host = torch.empty(weight.shape, dtype=weight.dtype, pin_memory=True)
+        host.copy_(weight.data)
+        self._embed_host = host
+        weight.data = get_accelerator_view_from_cpu_tensor(host)
+        print("HY4_EMBED_HOST: %.2f GiB na memoria do servidor" % (host.numel() * 2 / 2**30), flush=True)
