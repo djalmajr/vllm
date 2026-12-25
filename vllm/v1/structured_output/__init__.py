@@ -108,6 +108,11 @@ class StructuredOutputManager:
                 self.reasoner_cls = ReasoningParserManager.get_reasoning_parser(
                     reasoning_parser
                 )
+                # Lab patch (Muse): a parser may name a separate class for the
+                # grammar gate, so the serving phase machine keeps its own rule.
+                self.reasoner_cls = getattr(
+                    self.reasoner_cls, "grammar_gate_cls", self.reasoner_cls
+                )
 
         self.enable_in_reasoning = (
             self.vllm_config.structured_outputs_config.enable_in_reasoning
