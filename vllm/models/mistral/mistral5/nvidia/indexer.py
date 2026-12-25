@@ -30,7 +30,7 @@ from vllm.models.kimi_k3.common.dsa_cache import (
 from vllm.models.mistral.common.layer_pattern import get_mistral5_layer_specs
 from vllm.platforms import current_platform
 from vllm.triton_utils import tl, triton
-from vllm.utils.deep_gemm import is_deep_gemm_supported, mqa_logits_use_mx_scales
+from vllm.utils.deep_gemm import has_deep_gemm, mqa_logits_use_mx_scales
 from vllm.utils.math_utils import cdiv
 from vllm.utils.torch_utils import (
     LayerNameType,
@@ -81,7 +81,8 @@ def _max_prefill_buffer_size(
 
 def _padded_indexer_num_heads(num_heads: int) -> int:
     """Pad indexer Q head count up to DeepGEMM's supported MQA-logits counts."""
-    if not is_deep_gemm_supported():
+    # Indexer scoring on CUDA uses DeepGEMM regardless of VLLM_USE_DEEP_GEMM.
+    if not (current_platform.is_cuda() and has_deep_gemm()):
         return num_heads
     return next(
         (h for h in sorted(_DEEP_GEMM_MQA_LOGITS_NUM_HEADS) if h >= num_heads),
