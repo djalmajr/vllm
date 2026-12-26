@@ -28,6 +28,10 @@ appliance/build.sh appliance/vllm:<tag>                       # on a host with D
 appliance/build.sh x context-only | ssh <host> 'docker build --pull=false -t <tag> -'
 ```
 
+Every push to this branch that changes the image also publishes it from GitHub Actions
+(`.github/workflows/appliance-image.yml`) as `ghcr.io/djalmajr/vllm:<base commit>-<commit>`. Use it by digest, and measure
+the models before moving a server to it.
+
 The base image is the digest in `base.env`. The build stops if any file this branch replaces differs in it, or if the branch changes anything other than
 Python and JSON files under `vllm/`.
 

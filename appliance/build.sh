@@ -9,8 +9,8 @@ tag=${1:?tag}
 git merge-base --is-ancestor "$BASE_COMMIT" HEAD || { echo "HEAD is not based on $BASE_COMMIT" >&2; exit 1; }
 
 # Only Python and JSON files under vllm/, edited or added: anything compiled, renamed or removed needs a real
-# image build. setup.py only matters to a wheel.
-other=$(git diff --no-renames --name-status "$BASE_COMMIT" HEAD -- . ':!appliance' ':!tests' ':!setup.py' \
+# image build. setup.py only matters to a wheel, .github to CI.
+other=$(git diff --no-renames --name-status "$BASE_COMMIT" HEAD -- . ':!appliance' ':!tests' ':!setup.py' ':!.github' \
   | grep -vE '^[AM][[:space:]]+vllm/.*\.(py|json)$' || true)
 [ -z "$other" ] || { printf 'not a plain Python or JSON change:\n%s\n' "$other" >&2; exit 1; }
 files=$(git diff --name-only "$BASE_COMMIT" HEAD -- vllm)

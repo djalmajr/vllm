@@ -1,0 +1,66 @@
+name: appliance-image
+
+# Builds appliance/Dockerfile and publishes ghcr.io/<owner>/vllm:<base commit>-<commit>.
+on:
+  push:
+    branches: [appliance]
+    paths:
+      - "vllm/**"
+      - "appliance/**"
+      - "!appliance/README.md"
+      - ".github/workflows/appliance-image.yml"
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: appliance-image
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.repository != 'vllm-project/vllm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Free disk space and add swap
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /usr/local/.ghcup /opt/ghc /usr/share/swift \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/powershell /usr/local/share/chromium
+          sudo fallocate -l 10G /swapfile2 && sudo chmod 600 /swapfile2 && sudo mkswap /swapfile2 && sudo swapon /swapfile2
+          df -h / && free -g
+      - name: Build
+        run: |
+          source appliance/base.env
+          echo "TAG=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/vllm:${BASE_COMMIT:0:9}-${GITHUB_SHA:0:9}" >> "$GITHUB_ENV"
+          appliance/build.sh x context-only > "$RUNNER_TEMP/context.tar"
+          docker pull -q "$BASE_IMAGE"
+          df -h /
+          docker build --pull=false --build-arg MAX_JOBS=2 -t appliance-vllm - < "$RUNNER_TEMP/context.tar"
+          df -h /
+      - name: Check the compiled module and the patched files
+        run: |
+          docker run --rm --network none -e FLASHINFER_CUDA_ARCH_LIST=12.0f --entrypoint python3 appliance-vllm -c '
+          from flashinfer.jit.fused_moe import gen_cutlass_fused_moe_sm120_module
+          from vllm.model_executor.layers.quantization import get_quantization_config
+          spec = gen_cutlass_fused_moe_sm120_module()
+          assert spec.is_aot and spec.try_load() is not None, spec.name
+          modules = get_quantization_config("mistral5_nvfp4")().nvfp4_modules
+          assert len(modules) == 152, len(modules)
+          print(spec.name, len(modules))
+          '
+      - name: Push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag appliance-vllm "$TAG"
+          docker push "$TAG"
+          docker logout ghcr.io
+          echo "\`$(docker image inspect --format '{{index .RepoDigests 0}}' "$TAG")\`" >> "$GITHUB_STEP_SUMMARY"
