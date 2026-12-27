@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+import re
 from collections.abc import Sequence
 from functools import cached_property
 from pathlib import Path
@@ -239,6 +240,35 @@ def tekken_convert_tokens_to_string(
 _TEMPLATE_ONLY_KWARGS = ("cohere_format", "enable_thinking")
 
 
+_LONG_FUNCTION_NAME = re.compile(r"[a-zA-Z0-9_-]{65,}")
+
+
+def _accept_long_function_names(validator) -> None:
+    """Drop the 64-character limit on function names from the request validator.
+
+    mistral-common applies the limit of Mistral's hosted API. The prompt format
+    has no such limit, and clients name MCP tools ``mcp__<server>__<tool>``, which
+    is often longer. The character set is still enforced.
+    """
+
+    def shorten(item):
+        if item.name is None or not _LONG_FUNCTION_NAME.fullmatch(item.name):
+            return item
+        return item.model_copy(update={"name": item.name[:64]})
+
+    class LongFunctionNames(type(validator)):  # type: ignore[misc]
+        def _validate_function(self, function):
+            super()._validate_function(shorten(function))
+
+        def _validate_function_call(self, function_call):
+            super()._validate_function_call(shorten(function_call))
+
+        def _validate_tool_message(self, message):
+            super()._validate_tool_message(shorten(message))
+
+    validator.__class__ = LongFunctionNames
+
+
 class MistralTokenizer(TokenizerLike, SupportsPromptOffsets):
     IS_MISTRAL_TOKENIZER = True  # used by vllm.utils.mistral
 
@@ -278,6 +308,8 @@ class MistralTokenizer(TokenizerLike, SupportsPromptOffsets):
                 "set `mode='ValidationMode.test'` when creating the "
                 "Mistral tokenizer."
             )
+
+        _accept_long_function_names(self.mistral._chat_completion_request_validator)
 
         _mistral_version_str = str(self.tokenizer.version.value)
         self.version: int = int(_mistral_version_str.split("v")[-1])

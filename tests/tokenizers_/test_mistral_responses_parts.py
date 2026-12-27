@@ -60,7 +60,9 @@ def test_other_content_is_untouched():
 
 
 def test_responses_conversation_renders_like_chat():
-    path = os.environ.get("MISTRAL_TOKENIZER_PATH", "mistralai/Mistral-Small-4-119B-2603")
+    path = os.environ.get(
+        "MISTRAL_TOKENIZER_PATH", "mistralai/Mistral-Small-4-119B-2603"
+    )
     try:
         tokenizer = MistralTokenizer.from_pretrained(path)
     except Exception:

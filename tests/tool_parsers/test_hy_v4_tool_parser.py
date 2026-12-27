@@ -213,7 +213,14 @@ _NOTE = {"type": "custom", "name": "note", "description": "Store free text"}
             id="function",
         ),
         pytest.param(
-            [{"type": "namespace", "name": "ops", "description": "", "tools": [_RECORD]}],
+            [
+                {
+                    "type": "namespace",
+                    "name": "ops",
+                    "description": "",
+                    "tools": [_RECORD],
+                }
+            ],
             "ops__record",
             [("count", "7"), ("label", "7")],
             {"count": 7, "label": "7"},
@@ -226,9 +233,7 @@ _NOTE = {"type": "custom", "name": "note", "description": "Store free text"}
             {"count": 7, "label": "7"},
             id="mixed",
         ),
-        pytest.param(
-            [_NOTE], "note", [("input", "42")], {"input": "42"}, id="custom"
-        ),
+        pytest.param([_NOTE], "note", [("input", "42")], {"input": "42"}, id="custom"),
     ],
 )
 @pytest.mark.parametrize("streaming", [False, True])
