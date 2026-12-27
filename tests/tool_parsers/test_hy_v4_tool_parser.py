@@ -7,6 +7,7 @@ import pytest
 import regex as re
 
 from vllm.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
+from vllm.entrypoints.openai.responses.protocol import ResponsesRequest
 from vllm.sampling_params import StructuredOutputsParams
 from vllm.tool_parsers.hy_v4_tool_parser import HYV4ToolParser
 from vllm.tool_parsers.structural_tag_registry import get_model_structural_tag
@@ -187,3 +188,87 @@ def test_whitespace_argument_state_resets_between_calls(suffix, chunking):
         suffix,
         chunking,
     )
+
+
+_RECORD = {
+    "type": "function",
+    "name": "record",
+    "strict": False,
+    "parameters": {
+        "type": "object",
+        "properties": {"count": {"type": "integer"}, "label": {"type": "string"}},
+    },
+}
+_NOTE = {"type": "custom", "name": "note", "description": "Store free text"}
+
+
+@pytest.mark.parametrize(
+    "tools, name, arguments, expected",
+    [
+        pytest.param(
+            [_RECORD],
+            "record",
+            [("count", "7"), ("label", "7")],
+            {"count": 7, "label": "7"},
+            id="function",
+        ),
+        pytest.param(
+            [{"type": "namespace", "name": "ops", "description": "", "tools": [_RECORD]}],
+            "ops__record",
+            [("count", "7"), ("label", "7")],
+            {"count": 7, "label": "7"},
+            id="namespace",
+        ),
+        pytest.param(
+            [{"type": "web_search"}, _NOTE, _RECORD],
+            "record",
+            [("count", "7"), ("label", "7")],
+            {"count": 7, "label": "7"},
+            id="mixed",
+        ),
+        pytest.param(
+            [_NOTE], "note", [("input", "42")], {"input": "42"}, id="custom"
+        ),
+    ],
+)
+@pytest.mark.parametrize("streaming", [False, True])
+def test_responses_tools(suffix, tools, name, arguments, expected, streaming):
+    request = ResponsesRequest(model="test-model", input="hi", tools=tools)
+    tokenizer = _StubTokenizer(suffix)
+    parser = HYV4ToolParser(tokenizer, tools=request.tools)
+    call = _tool_call(arguments, suffix).replace(">record", f">{name}", 1)
+    output = f"<tool_calls{suffix}>{call}</tool_calls{suffix}>"
+
+    if not streaming:
+        extracted = parser.extract_tool_calls(output, request)
+        assert [c.function.name for c in extracted.tool_calls] == [name]
+        assert json.loads(extracted.tool_calls[0].function.arguments) == expected
+        return
+
+    names, text, previous = [], "", ""
+    for piece in tokenizer.pieces(output):
+        current = previous + piece
+        delta = parser.extract_tool_calls_streaming(
+            previous,
+            current,
+            piece,
+            tokenizer.encode(previous),
+            tokenizer.encode(current),
+            tokenizer.encode(piece),
+            request,
+        )
+        previous = current
+        for tool_call in (delta.tool_calls if delta else None) or []:
+            if tool_call.function.name:
+                names.append(tool_call.function.name)
+            text += tool_call.function.arguments or ""
+    assert names == [name]
+    assert json.loads(text) == expected
+
+
+def test_responses_request_without_function_tools(suffix):
+    request = ResponsesRequest(
+        model="test-model", input="hi", tools=[{"type": "web_search"}]
+    )
+    parser = HYV4ToolParser(_StubTokenizer(suffix), tools=request.tools)
+    assert parser.extract_tool_calls("plain text", request).content == "plain text"

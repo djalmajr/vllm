@@ -121,12 +121,23 @@ def truncate_tool_call_ids(request: "MistralChatCompletionRequest"):
                 request.messages[i]["tool_call_id"] = tool_call_id
 
 
-def _image_pil_parts_to_urls(
+def _to_mistral_common_parts(
     messages: list["ChatCompletionMessageParam"],
 ) -> list["ChatCompletionMessageParam"]:
-    """Send `image_pil` parts as data URLs, which mistral-common accepts."""
+    """Rewrite the content parts mistral-common does not know.
+
+    `image_pil` parts become data URLs. Responses parts (`input_text`,
+    `output_text` and `input_image`) take their Chat Completions names; they
+    arrive in user messages and in the output of tool calls.
+    """
 
     def convert(part: Any) -> Any:
+        if isinstance(part, dict):
+            part_type = part.get("type")
+            if part_type in ("input_text", "output_text"):
+                return {"type": "text", "text": part.get("text") or ""}
+            if part_type == "input_image" and part.get("image_url") is not None:
+                return {"type": "image_url", "image_url": {"url": part["image_url"]}}
         if (
             isinstance(part, dict)
             and part.get("type") in (None, "image_pil")
@@ -433,7 +444,7 @@ class MistralTokenizer(TokenizerLike, SupportsPromptOffsets):
         # Remaining kwargs (e.g. reasoning_effort, response_format) reach
         # ChatCompletionRequest.from_openai, which drops unknown fields.
         return self.transformers_tokenizer.apply_chat_template(
-            conversation=_image_pil_parts_to_urls(messages),
+            conversation=_to_mistral_common_parts(messages),
             tools=tools,
             continue_final_message=continue_final_message,
             tokenize=tokenize,

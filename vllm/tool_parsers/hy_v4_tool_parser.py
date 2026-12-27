@@ -28,7 +28,11 @@ from vllm.renderers.chat_utils import make_tool_call_id
 from vllm.tokenizers import TokenizerLike
 from vllm.tool_parsers.abstract_tool_parser import ToolParser
 from vllm.tool_parsers.tool_strict_level import ToolStrictLevel
-from vllm.tool_parsers.utils import partial_tag_overlap
+from vllm.tool_parsers.utils import (
+    _extract_tool_info,
+    get_function_tools,
+    partial_tag_overlap,
+)
 
 if TYPE_CHECKING:
     from xgrammar import StructuralTag
@@ -1187,12 +1191,17 @@ def build_tool_extractor(
 
 
 def _tools_to_plain(tools) -> list[ToolSchema] | None:
-    """Convert tool-schema objects into plain dicts for the extractor."""
+    """Convert tool-schema objects into plain dicts for the extractor.
+
+    `tools` may hold Chat Completions tools or any Responses tool type, so it
+    goes through `get_function_tools`: the extractor sees the same names and
+    schemas the chat template rendered for the model.
+    """
     if not tools:
         return None
     return [
-        ToolSchema(name=t.function.name, parameters=t.function.parameters)
-        for t in tools
+        ToolSchema(name=name, parameters=parameters)
+        for name, parameters in map(_extract_tool_info, get_function_tools(tools))
     ]
 
 
