@@ -4,6 +4,8 @@
 import os
 
 import pytest
+from mistral_common.protocol.instruct.validator import ValidationMode
+from transformers.tokenization_mistral_common import MistralCommonBackend
 
 from vllm.tokenizers.mistral import MistralTokenizer, _to_mistral_common_parts
 
@@ -64,9 +66,10 @@ def test_responses_conversation_renders_like_chat():
         "MISTRAL_TOKENIZER_PATH", "mistralai/Mistral-Small-4-119B-2603"
     )
     try:
-        tokenizer = MistralTokenizer.from_pretrained(path)
+        backend = MistralCommonBackend.from_pretrained(path, mode=ValidationMode.test)
     except Exception:
         pytest.skip("tokenizer unavailable")
+    tokenizer = MistralTokenizer(backend)
     expected = tokenizer.apply_chat_template(_CHAT, add_generation_prompt=True)
     rendered = tokenizer.apply_chat_template(_RESPONSES, add_generation_prompt=True)
     assert rendered == expected

@@ -5,6 +5,8 @@ import os
 
 import pytest
 from mistral_common.exceptions import MistralCommonException
+from mistral_common.protocol.instruct.validator import ValidationMode
+from transformers.tokenization_mistral_common import MistralCommonBackend
 
 from vllm.tokenizers.mistral import MistralTokenizer
 
@@ -17,9 +19,10 @@ def tokenizer():
         "MISTRAL_TOKENIZER_PATH", "mistralai/Mistral-Small-4-119B-2603"
     )
     try:
-        return MistralTokenizer.from_pretrained(path)
+        backend = MistralCommonBackend.from_pretrained(path, mode=ValidationMode.test)
     except Exception:
         pytest.skip("tokenizer unavailable")
+    return MistralTokenizer(backend)
 
 
 def _render(tokenizer, tool, called=None, answered=None, parameters=None):
@@ -50,11 +53,13 @@ def _render(tokenizer, tool, called=None, answered=None, parameters=None):
     return tokenizer.decode(ids)
 
 
-def test_long_name_reaches_the_prompt_whole(tokenizer):
-    assert len(_LONG) > 64
-    assert _render(tokenizer, _LONG).count(_LONG) == 1
-    assert _render(tokenizer, _LONG, called=_LONG).count(_LONG) == 2
-    assert _render(tokenizer, _LONG, called=_LONG, answered=_LONG).count(_LONG) >= 2
+@pytest.mark.parametrize(
+    "name", ["a" * 64, "a" * 65, _LONG, "mcp__Server-01__Tool-" + "Z9" * 30]
+)
+def test_name_reaches_the_prompt_whole(tokenizer, name):
+    assert _render(tokenizer, name).count(name) == 1
+    assert _render(tokenizer, name, called=name).count(name) == 2
+    assert _render(tokenizer, name, called=name, answered=name).count(name) >= 2
 
 
 @pytest.mark.parametrize(
