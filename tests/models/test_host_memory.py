@@ -208,3 +208,62 @@ def test_vision_skips_missing_blocks_when_disabled(monkeypatch, view_factory):
     )
     assert view_factory.calls == 0
     assert block.weight.data.shape == torch.Size([2, 2])
+
+
+class _VisionTower(nn.Module):
+    """Same shape as the real towers: layers in a list, then one more block."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.layers = nn.ModuleList([_VisionBlock(), _VisionBlock()])
+        self.merger = _VisionBlock()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        for layer in self.layers:
+            x = layer(x)
+        return self.merger(x)
+
+
+class _RecordingHost(torch.Tensor):
+    """Host tensor that records the device copies asked of it."""
+
+    copies: list[tuple[torch.device, bool]] = []
+
+    def to(self, device, non_blocking=False):
+        type(self).copies.append((device, non_blocking))
+        return self.as_subclass(torch.Tensor).clone()
+
+
+def test_child_blocks_expands_module_lists():
+    tower = _VisionTower()
+    blocks = host_memory.child_blocks(tower)
+    assert [id(block) for block in blocks] == [
+        id(tower.layers[0]),
+        id(tower.layers[1]),
+        id(tower.merger),
+    ]
+
+
+@pytest.mark.parametrize("strategy", ["forward", "hooks"])
+def test_vision_tower_copies_every_block_to_the_view_device(
+    monkeypatch, capsys, strategy
+):
+    tower = _VisionTower()
+    monkeypatch.setenv("TEST_VISION_HOST", "1")
+    monkeypatch.setattr(_RecordingHost, "copies", [])
+    host_memory.keep_vision_blocks_on_host(
+        nn.Module(),
+        "TEST_VISION_HOST",
+        host_memory.child_blocks(tower),
+        strategy=strategy,
+        make_view=lambda host: host.as_subclass(torch.Tensor).clone(),
+        make_host=lambda shape, dtype: _plain_host(shape, dtype).as_subclass(
+            _RecordingHost
+        ),
+        empty_cache=_no_cache,
+    )
+    assert "3 blocos" in capsys.readouterr().out
+    assert _RecordingHost.copies == []
+    assert torch.equal(tower(torch.zeros(2, 2)), torch.full((2, 2), 3.0))
+    # One copy per block, asked for the device of the view.
+    assert _RecordingHost.copies == [(torch.device("cpu"), True)] * 3
