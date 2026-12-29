@@ -74,6 +74,12 @@ from vllm.model_executor.models.utils import (
     maybe_fuse_shared_experts,
     maybe_prefix,
 )
+from vllm.models.common.host_memory import (
+    child_blocks,
+    embedding_params,
+    keep_embedding_on_host,
+    keep_vision_blocks_on_host,
+)
 from vllm.models.common.ops.sequence_parallel import (
     sp_all_gather,
     sp_all_gather_packed,
@@ -1087,66 +1093,9 @@ class Qwen4ExpForCausalLM(
             self,
             ignore_unexpected_suffixes=_QWEN4_EXP_IGNORED_MISSING_SUFFIXES.copy(),
         )
-        return loader.load_weights(weights, mapper=mapper)
-
-
-
-def _qwen4_lab_to_host(model: nn.Module) -> None:
-    """Lab: input embedding rows (QWEN4_EMBED_HOST=1) and vision weights
-    (QWEN4_VISION_HOST=1) live in pinned host memory. Rows are read over PCIe;
-    vision blocks are copied to the GPU right before they run and released after."""
-    import os
-
-    from vllm.utils.torch_utils import get_accelerator_view_from_cpu_tensor
-
-    if hasattr(model, "_lab_host"):
-        return
-    model._lab_host = []
-
-    def to_host(param):
-        host = torch.empty(param.shape, dtype=param.dtype, pin_memory=True)
-        host.copy_(param.data)
-        view = get_accelerator_view_from_cpu_tensor(host)
-        param.data = view
-        return host, view
-
-    if os.getenv("QWEN4_EMBED_HOST") == "1":
-        for name, param in model.named_parameters():
-            if name.endswith("embed_tokens.weight"):
-                host, view = to_host(param)
-                model._lab_host.append((param, host, view))
-                print("QWEN4_EMBED_HOST: %.2f GiB na memoria do servidor" % (host.numel() * host.element_size() / 2**30), flush=True)
-    visual = getattr(model, "visual", None)
-    if os.getenv("QWEN4_VISION_HOST") == "1" and isinstance(visual, Qwen3_VisionTransformer):
-        blocks = [
-            block
-            for child in visual.children()
-            for block in (child if isinstance(child, nn.ModuleList) else [child])
-        ]
-        size = 0
-        count = 0
-        for block in blocks:
-            weights = [(param, *to_host(param)) for param in block.parameters()]
-            if not weights:
-                continue
-            count += 1
-            size += sum(h.numel() * h.element_size() for _, h, _ in weights)
-            model._lab_host.append(weights)
-
-            def forward(*args, _run=block.forward, _weights=weights, **kwargs):
-                # vLLM's compile decorator calls ``forward`` directly and skips module
-                # hooks, so the copy wraps ``forward`` itself.
-                for param, host, view in _weights:
-                    param.data = host.to(view.device, non_blocking=True)
-                try:
-                    return _run(*args, **kwargs)
-                finally:
-                    for param, _, view in _weights:
-                        param.data = view
-
-            block.forward = forward
-        print("QWEN4_VISION_HOST: %.2f GiB na memoria do servidor, %d blocos" % (size / 2**30, count), flush=True)
-    torch.cuda.empty_cache()
+        loaded = loader.load_weights(weights, mapper=mapper)
+        keep_embedding_on_host(self, "QWEN4_EMBED_HOST", embedding_params(self))
+        return loaded
 
 
 class Qwen4ExpProcessingInfo(Qwen3VLProcessingInfo):
@@ -1354,7 +1303,12 @@ class Qwen4ExpForConditionalGeneration(
             ignore_unexpected_suffixes=_QWEN4_EXP_IGNORED_MISSING_SUFFIXES.copy(),
         )
         loaded = loader.load_weights(weights, mapper=mapper)
-        _qwen4_lab_to_host(self)
+        keep_embedding_on_host(self, "QWEN4_EMBED_HOST", embedding_params(self))
+        visual = getattr(self, "visual", None)
+        if isinstance(visual, Qwen3_VisionTransformer):
+            keep_vision_blocks_on_host(
+                self, "QWEN4_VISION_HOST", child_blocks(visual), strategy="forward"
+            )
         return loaded
 
     @classmethod

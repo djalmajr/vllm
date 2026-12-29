@@ -20,6 +20,7 @@ from vllm.model_executor.models.utils import (
     WeightsMapper,
     is_pp_missing_parameter,
 )
+from vllm.models.common.host_memory import keep_embedding_on_host
 from vllm.models.hy_v4.weight_utils import HYV4_WEIGHTS_MAPPER
 
 from .engram import FlashEngram, FlashNgramHashState, loads_dummy_weights
@@ -397,22 +398,13 @@ class HYV4FlashForCausalLMMixin(nn.Module):
                 self._target_weights(weights), mapper=self.hf_to_vllm_mapper
             )
             self._loaded_weights.update(loaded)
-        self._embed_to_host()
+        # `loaded` must be read here: the session clears `_loaded_weights`
+        # on exit, so checking it after the `with` never sees the embedding.
+        embed = getattr(self.model, "embed_tokens", None)
+        keep_embedding_on_host(
+            self,
+            "HY4_EMBED_HOST",
+            [getattr(embed, "weight", None)],
+            loaded_names=loaded,
+        )
         return loaded
-
-    def _embed_to_host(self) -> None:
-        """Lab: input embedding rows live in pinned host memory and are read over PCIe."""
-        import os
-
-        from vllm.utils.torch_utils import get_accelerator_view_from_cpu_tensor
-
-        weight = getattr(getattr(self.model, "embed_tokens", None), "weight", None)
-        if os.getenv("HY4_EMBED_HOST") != "1" or weight is None or hasattr(self, "_embed_host"):
-            return
-        if not any(n.endswith("embed_tokens.weight") for n in self._loaded_weights):
-            return
-        host = torch.empty(weight.shape, dtype=weight.dtype, pin_memory=True)
-        host.copy_(weight.data)
-        self._embed_host = host
-        weight.data = get_accelerator_view_from_cpu_tensor(host)
-        print("HY4_EMBED_HOST: %.2f GiB na memoria do servidor" % (host.numel() * 2 / 2**30), flush=True)

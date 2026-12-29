@@ -139,6 +139,16 @@ class HYV4DFlyQueryModel(nn.Module):
         return self.draft_tokens[:batch]
 
 
+# KV connectors DFly may run with; OffloadingConnector is local, the
+# others carry the PD-disaggregated path.
+DFLY_ALLOWED_KV_CONNECTORS: tuple[str, ...] = (
+    "DecodeBenchConnector",
+    "OffloadingConnector",
+    "NixlConnector",
+    "MooncakeConnector",
+)
+
+
 class HYV4DFlySpeculator(DraftModelSpeculator):
     """Vendor-neutral DFly speculator; vendors bind their draft and attention."""
 
@@ -162,10 +172,7 @@ class HYV4DFlySpeculator(DraftModelSpeculator):
             )
         kv_transfer = vllm_config.kv_transfer_config
         if kv_transfer is not None and kv_transfer.kv_connector not in (
-            "DecodeBenchConnector",
-            "OffloadingConnector",
-            "NixlConnector",
-            "MooncakeConnector",
+            DFLY_ALLOWED_KV_CONNECTORS
         ):
             raise ValueError(
                 "DFly supports PD disaggregation only with NixlConnector or "
